@@ -1,0 +1,13 @@
+dist
+tmp
+out-tsc
+*.tsbuildinfo
+node_modules
+.env
+.DS_Store
+Thumbs.db
+.cache/
+.local/
+.vscode/*
+/.idea
+npm-debug.log
