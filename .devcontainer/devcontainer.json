@@ -1,0 +1,11 @@
+{
+  "name": "Terminology Assurance Hub",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "postCreateCommand": "corepack enable && pnpm install && pnpm --filter @workspace/db run push",
+  "forwardPorts": [25623, 8080],
+  "portsAttributes": {
+    "25623": { "label": "Web app", "onAutoForward": "openPreview" }
+  }
+}
