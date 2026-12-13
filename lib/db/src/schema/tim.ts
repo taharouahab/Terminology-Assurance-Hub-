@@ -87,3 +87,12 @@ export const timConcepts = pgTable("tim_concepts", {
     .notNull(),
 });
 
+
+// Stores human reviewer actions (verification, approval, audit trail) per concept.
+export const timConceptReviews = pgTable("tim_concept_reviews", {
+  conceptId: text("concept_id").primaryKey(),
+  pairs: jsonb("pairs").$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});

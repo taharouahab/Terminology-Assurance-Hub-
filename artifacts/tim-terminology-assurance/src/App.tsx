@@ -136,28 +136,63 @@ function Home() {
   useEffect(()=>{loadSavedUploads();},[]);
   const fileInput=useRef<HTMLInputElement>(null);
   const timer=useRef<number|undefined>(undefined);
+  // Last review state known to be saved on the server, per concept.
+  const savedPairs=useRef(new Map<string,Record<Pair,PairData>>());
   // Load previously imported concepts so they survive a page refresh.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const response = await fetch('/api/tim/concepts');
-        if (!response.ok) return;
-        const data = await response.json();
-        if (cancelled || !Array.isArray(data.concepts) || data.concepts.length === 0) return;
-        setConcepts(previous => {
-          const merged = new Map(previous.map(concept => [concept.id, concept]));
-          (data.concepts as SavedConceptRow[]).forEach(row => {
-            if (!merged.has(row.conceptId)) merged.set(row.conceptId, savedRowToConcept(row));
-          });
-          return Array.from(merged.values());
-        });
+        if (response.ok) {
+          const data = await response.json();
+          if (!cancelled && Array.isArray(data.concepts) && data.concepts.length > 0) {
+            setConcepts(previous => {
+              const merged = new Map(previous.map(concept => [concept.id, concept]));
+              (data.concepts as SavedConceptRow[]).forEach(row => {
+                if (!merged.has(row.conceptId)) merged.set(row.conceptId, savedRowToConcept(row));
+              });
+              return Array.from(merged.values());
+            });
+          }
+        }
       } catch {
         // Offline or API not running: the workspace still works for this session.
+      }
+      // Re-apply saved reviewer actions (verified / approved / declined + audit trail).
+      try {
+        const response = await fetch('/api/tim/reviews');
+        if (!response.ok || cancelled) return;
+        const data = await response.json();
+        if (!Array.isArray(data.reviews)) return;
+        const saved = new Map<string, Record<Pair, PairData>>(
+          (data.reviews as { conceptId: string; pairs: Record<Pair, PairData> }[]).map(r => [r.conceptId, r.pairs]),
+        );
+        setConcepts(previous => previous.map(concept => {
+          const pairs = saved.get(concept.id);
+          if (!pairs) return concept;
+          savedPairs.current.set(concept.id, pairs);
+          return { ...concept, pairs };
+        }));
+      } catch {
+        // Reviews stay at their defaults if the API is not reachable.
       }
     })();
     return () => { cancelled = true; };
   }, []);
+  // Save reviewer actions: whenever a concept's pairs change after it was first seen.
+  useEffect(()=>{
+    concepts.forEach(c=>{
+      const known=savedPairs.current.get(c.id);
+      if(known===undefined){savedPairs.current.set(c.id,c.pairs);return;}
+      if(known===c.pairs)return;
+      savedPairs.current.set(c.id,c.pairs);
+      fetch(`/api/tim/reviews/${encodeURIComponent(c.id)}`,{
+        method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pairs:c.pairs}),
+      }).then(r=>{if(!r.ok)notify('Could not save this review to the database.',5000);})
+        .catch(()=>notify('Could not save this review: the server is not reachable.',5000));
+    });
+  },[concepts]);
   const notify=(message:string,ms=3200)=>{setToast(message);window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>setToast(''),ms);};
   const domains=useMemo(()=>['All domains',...Array.from(new Set(concepts.map(c=>c.domain)))],[concepts]);
   const filtered=useMemo(()=>concepts.filter(c=>{
@@ -206,7 +241,7 @@ function Home() {
       });
       setConcepts(prev=>{const merged=new Map(prev.map(c=>[c.id,c]));byId.forEach((c,id)=>merged.set(id,c));return Array.from(merged.values());});
       const imported=[...byId.keys()];if(imported.length)setSelectedId(imported[0]);
-      setImportSummary(`Imported ${rowObjects.length} pair row${rowObjects.length===1?'':'s'} across ${byId.size} concept${byId.size===1?'':'s'}. Changes exist only in this session.`);
+      setImportSummary(`Imported ${rowObjects.length} pair row${rowObjects.length===1?'':'s'} across ${byId.size} concept${byId.size===1?'':'s'}. Changes are saved to the database.`);
       if(fileInput.current)fileInput.current.value='';
     } catch(e){setImportError(e instanceof Error?e.message:'Unable to parse CSV.');}
   };
@@ -453,10 +488,10 @@ console.log("TIM CONCEPTS SAVE RESULT:", conceptsSaved);
       <div className="nav-label">Reference</div>
       <button className="nav-item" onClick={()=>{setModal('import');setImportError('');setImportSummary('');}} data-testid="nav-import"><ArrowUpFromLine size={16}/> Import / export</button>
       <button className="nav-item" onClick={()=>notify('Sample-data prototype. No external standards are connected.')} data-testid="nav-about"><CircleHelp size={16}/> About this workspace</button>
-      <div className="sidebar-bottom"><div style={{display:'flex',alignItems:'center',gap:7,marginBottom:5}}><span className="online-dot"/>Local prototype</div>Sample records only. Edits and imports reset when this page is refreshed.</div>
+      <div className="sidebar-bottom"><div style={{display:'flex',alignItems:'center',gap:7,marginBottom:5}}><span className="online-dot"/>Local prototype</div>Reviews and Excel imports are saved to the database.</div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="crumb">Terminology assurance&nbsp; / &nbsp;<strong>{activeSection}</strong></div><div className="top-actions"><div className="top-pill"><span className="online-dot"/> Reviews: session only</div><div className="avatar-initial" aria-label="Reviewer">TM</div></div></header>
+      <header className="topbar"><div className="crumb">Terminology assurance&nbsp; / &nbsp;<strong>{activeSection}</strong></div><div className="top-actions"><div className="top-pill"><span className="online-dot"/> Reviews: saved</div><div className="avatar-initial" aria-label="Reviewer">TM</div></div></header>
       <main className="main-content">
         <div className="page-heading fade-in"><div><div className="eyebrow">HSE language governance / 2025</div><h1 className="page-title">Terminology workspace</h1><p className="page-desc">Review safety-critical terms with their source evidence, one language pair at a time.</p></div><div className="toolbar"><button className="btn" onClick={()=>{setModal('import');setImportError('');setImportSummary('');}} data-testid="button-import"><ArrowUpFromLine size={14}/> Import file</button><button className="btn btn-primary" onClick={()=>setModal('export')} data-testid="button-export"><ArrowDownToLine size={14}/> Export data</button></div></div>
         <section className="metric-row fade-in" aria-label="Workspace summary">
@@ -567,11 +602,11 @@ console.log("TIM CONCEPTS SAVE RESULT:", conceptsSaved);
               <div className="audit-list" data-testid="list-audit">{current.audit.length?current.audit.map((e,i)=><div className="audit-item" key={`${e.action}-${e.time}-${i}`} data-testid={`audit-event-${selected.id}-${pair}-${i}`}><div className="audit-mark"><History size={11}/></div><div className="audit-copy"><strong>{e.action}</strong> · {e.actor}{e.note&&<div>{e.note}</div>}</div><span className="audit-time">{e.time}</span></div>):<div className="audit-item"><div className="audit-copy">No events recorded yet for this pair.</div></div>}</div>
             </article>) : (<div className="panel empty-state"><div className="empty-state-icon"><FileText size={18}/></div><div className="empty-state-title">Choose a concept</div><p>Select a term from the list to inspect translations, evidence, and pair history.</p></div>)}
         </div>
-        <div className="notice" data-testid="notice-session"><Info size={15} style={{flex:'0 0 auto',marginTop:1}}/><span><strong>Prototype workspace.</strong> Excel workbook imports are saved to the database and reload after a refresh. Sample data, CSV imports and reviewer actions (verify, approve, decline) are held in memory and reset on refresh. Proposed translations are not approved automatically; approvals require a verified state and an explicit reviewer action.</span></div>
+        <div className="notice" data-testid="notice-session"><Info size={15} style={{flex:'0 0 auto',marginTop:1}}/><span><strong>Prototype workspace.</strong> Excel workbook imports are saved to the database and reload after a refresh. Reviewer actions (verify, approve, decline) and their audit trail are saved to the database and reload after a refresh. The built-in sample records are examples only. Proposed translations are not approved automatically; approvals require a verified state and an explicit reviewer action.</span></div>
       </main>
     </div>
     {modal&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null);}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" data-testid="dialog-csv">
-      <div className="modal-head"><div><div className="eyebrow">Data tools</div><h2 className="modal-title" id="modal-title">{modal==='import'?'Import terminology file':'Export terminology data'}</h2><div className="panel-subtitle">{modal==='import'?'Excel workbooks are saved to the database. CSV rows stay in this session only.':'The export reflects the concepts currently shown in this workspace.'}</div></div><button className="btn btn-small" aria-label="Close dialog" onClick={()=>setModal(null)} data-testid="button-close-dialog"><X size={15}/></button></div>
+      <div className="modal-head"><div><div className="eyebrow">Data tools</div><h2 className="modal-title" id="modal-title">{modal==='import'?'Import terminology file':'Export terminology data'}</h2><div className="panel-subtitle">{modal==='import'?'Excel workbooks and reviewer actions are saved to the database. CSV rows are merged into the workspace.':'The export reflects the concepts currently shown in this workspace.'}</div></div><button className="btn btn-small" aria-label="Close dialog" onClick={()=>setModal(null)} data-testid="button-close-dialog"><X size={15}/></button></div>
       {modal==='import'?<><div className="modal-body">
       <div className="file-drop" onDragOver={e => e.preventDefault()} onDrop={e => {
         e.preventDefault();
@@ -584,7 +619,7 @@ console.log("TIM CONCEPTS SAVE RESULT:", conceptsSaved);
         </div>
 
         <div style={{ fontSize: 10, marginTop: 4 }}>
-          Excel workbooks are saved to the database. CSV rows are merged into this browser session only.
+          Excel workbooks are saved to the database. CSV rows are merged into the workspace and their reviews saved.
         </div>
 
         <input

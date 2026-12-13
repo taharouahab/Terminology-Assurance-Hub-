@@ -1,14 +1,66 @@
 import { Router } from "express";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import multer from "multer";
 import {
   db,
   timImportBatches,
   timImportSourceRows,
   timConcepts,
+  timConceptReviews,
 } from "@workspace/db";
 
 const router = Router();
+
+// Created on first use so existing databases need no manual migration.
+let reviewTableReady: Promise<unknown> | null = null;
+function ensureReviewTable() {
+  reviewTableReady ??= db
+    .execute(
+      sql`CREATE TABLE IF NOT EXISTS tim_concept_reviews (
+        concept_id text PRIMARY KEY,
+        pairs jsonb NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`,
+    )
+    .catch((error) => {
+      reviewTableReady = null;
+      throw error;
+    });
+  return reviewTableReady;
+}
+
+// All saved reviewer actions.
+router.get("/tim/reviews", async (_req, res) => {
+  try {
+    await ensureReviewTable();
+    const rows = await db.select().from(timConceptReviews);
+    res.json({ success: true, reviews: rows });
+  } catch {
+    res.status(500).json({ error: "Failed to load saved reviews." });
+  }
+});
+
+// Save (replace) the review state of one concept.
+router.put("/tim/reviews/:conceptId", async (req, res) => {
+  const pairs = req.body?.pairs;
+  if (!pairs || typeof pairs !== "object" || Array.isArray(pairs)) {
+    res.status(400).json({ error: "Body must contain a pairs object." });
+    return;
+  }
+  try {
+    await ensureReviewTable();
+    await db
+      .insert(timConceptReviews)
+      .values({ conceptId: req.params.conceptId, pairs })
+      .onConflictDoUpdate({
+        target: timConceptReviews.conceptId,
+        set: { pairs, updatedAt: new Date() },
+      });
+    res.json({ success: true });
+  } catch {
+    res.status(500).json({ error: "Failed to save review." });
+  }
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),

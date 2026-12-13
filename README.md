@@ -18,3 +18,15 @@ Concepts whose ID already exists are skipped and reported as "Database skipped".
 
 ## Build
 `pnpm run build` (does not need `PORT`/`BASE_PATH`).
+
+## Hosting (Render)
+
+1. Push this repo to GitHub.
+2. On render.com choose **New → Blueprint**, pick the repo; Render reads `render.yaml`.
+3. When asked for `APP_PASSWORD`, type a password. The app asks for it in the browser
+   (any username). Without it, anyone with the link could use and change the data.
+4. After the first deploy, open the service URL and re-upload your workbooks.
+
+Notes: the free web service sleeps when idle (first load is slow), and Render's free
+Postgres is deleted after 30 days unless upgraded. For permanent free data, create a
+Neon database instead and set `DATABASE_URL` yourself (remove the `databases` block).

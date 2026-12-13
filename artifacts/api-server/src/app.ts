@@ -1,6 +1,8 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import cors from "cors";
+import path from "node:path";
+import { timingSafeEqual } from "node:crypto";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
@@ -27,11 +29,43 @@ app.use(
   }),
 );
 app.use(cors());
+
+// Optional shared password for a hosted deployment (browser asks once).
+const appPassword = process.env["APP_PASSWORD"];
+if (appPassword) {
+  const expected = Buffer.from(appPassword);
+  app.use((req, res, next) => {
+    if (req.path === "/api/healthz") {
+      next();
+      return;
+    }
+    const header = req.headers.authorization ?? "";
+    if (header.startsWith("Basic ")) {
+      const decoded = Buffer.from(header.slice(6), "base64").toString();
+      const given = Buffer.from(decoded.slice(decoded.indexOf(":") + 1));
+      if (given.length === expected.length && timingSafeEqual(given, expected)) {
+        next();
+        return;
+      }
+    }
+    res.set("WWW-Authenticate", 'Basic realm="Terminology Assurance Hub"');
+    res.status(401).send("Password required");
+  });
+}
 // The concepts endpoint receives thousands of concepts as JSON; the 100 kB default is far too small.
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
 app.use("/api", router);
+
+// Hosted mode: serve the built web app from the same server.
+const staticDir = process.env["STATIC_DIR"];
+if (staticDir) {
+  app.use(express.static(staticDir));
+  app.get(/^\/(?!api\/).*/, (_req, res) => {
+    res.sendFile(path.resolve(staticDir, "index.html"));
+  });
+}
 
 // Always answer with JSON so the browser can show a meaningful message
 // instead of failing to parse Express's default HTML error page.
